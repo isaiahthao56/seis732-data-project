@@ -47,10 +47,17 @@ The selected row in raw that will be updated has HUD ID: MNB20210001. This proje
 | 4 | fact_lihtc | 65344 | 65294 | +50 |
 | 5 | tc_pct_growth (Twin Cities 2020-2024)| 0.7% | 1.5% | +0.8% |
 
+The steps to reload the updated row are as follows:
+1. Record inital counts [SQL](../sql/03_curate.sql#L100)
+2. Update row in raw table [`lihtc_raw_table`](../sql/03_curate.sql#L134)
+3. Run entirety of [02_ingest_SQL](../sql/02_ingest.sql) to update curated table
+4. Run [Create Serving Table](../sql/03_curate_SQL.sql) to update serving table 
+5. Review any changes to counts [SQL](../sql/03_curate.sql#L100)
+
 Tracing the counts of low-income units we find that the raw data change updated the counts in each layer by the expected amount of 50. Most notibly, in the serving table, the percentage growth doubled to 1.5%. This value is constient with the 50 unit increase. The total low-income units for twin cities (2020-2024) before the update was 6031 and after was 6081. 
 
 $$\frac{6081 - 5992}{5992} * 100 = 1.485$$
 
-[Tracing Update in Pipeline SQL](../sql/03_curate.sql#L100)
+
 
 **Limitations**: In this example, the HUD_ID that was updated was a first appearance project. Inserting a new row to update previously existing project may not always be included in the curated and serving tables. First appearances are defined by the earliest year allocated of unqiue composite keys: name, state and city. In the current pipeline the only way to implement a type 1 correction is to update rows of first appearance or update the curated table then re-load the serving and fact. Nonetheless, this pipeline appropiately matches the needs of this business process because LIHTC is updated annually. 
