@@ -4,7 +4,7 @@ The final BigQuery Table output is title `tc_pct_growth`: this table contains su
 
 Audience: State and Local policy makers are the main audience of this serving table. In this table we specifically examine the comparison between low-income unit development within the Twin Cities and everywhere else. In addition to other findings of this project, this information can be used to identify cities where we can expect the most growth and also underserved areas using historical data.
 
-![Serving Table](../docs\Images\p3.serving_table.png)
+![Serving Table](Images/p3.serving_table.png)
 
 | Column | Description / Formula |
 | :--- | :--- |
@@ -15,7 +15,7 @@ Audience: State and Local policy makers are the main audience of this serving ta
 | **avg_units_per_year** | $\frac{\text{Number of Units}}{\text{Years}}$ |
 | **pct_growth_avg_annual** | $\frac{\text{Current} - \text{Previous}}{\text{Previous}} \times 100$ |
 
-[Serving Table Curation SQL](../sql/03_curate.sql#L32)
+![Serving Rule Table](Images/p3.serving_rule_table.png)
 
 
 
