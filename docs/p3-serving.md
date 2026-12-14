@@ -15,7 +15,7 @@ Audience: State and Local policy makers are the main audience of this serving ta
 | **avg_units_per_year** | $\frac{\text{Number of Units}}{\text{Years}}$ |
 | **pct_growth_avg_annual** | $\frac{\text{Current} - \text{Previous}}{\text{Previous}} \times 100$ |
 
-![Serving Rule Table](Images/p3.serving_rule_table.png)
+[Serving Table Curation SQL](../sql/03_curate.sql#L32)
 
 
 
@@ -30,7 +30,7 @@ In the serving table, the value reported was 0.7 and the value calculated by han
 
 Using the flag variables created in P2, we can count the rows where the most rule violations occur. The flag "is_first_appearance" may require additional human interpretation and thus will be the focus. Using the serving table, we can group by state and order by which state has the most subsequent versions. NY State has the largest amount of subsequent versions despite not having the largest amount of projects. This could reveal historical trends about low-income housing in heavily urban areas such as New York City. 
 
-![Serving Rule Table](../docs\Images\p3.serving_rule_table.png)
+![Serving Rule Table](Images/p3.serving_rule_table.png)
 
 
 **Part 3: Change one number and trace it**
