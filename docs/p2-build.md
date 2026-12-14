@@ -79,7 +79,7 @@ Failed Low-Income: There are two rows that are excluded for this flag. These two
 | 6. [CHECK FACT TABLE GRAIN](../sql/02_ingest.sql#L304)| Ensure no duplicates and uniqueness of rows | `fact_lihtc` |
 | 7. [CHECK AUDIENCE MEANING FIELD](../sql/02_ingest.sql#L391) | Check that fields match the audience needs (valid values for aggregation) | `fact_lihtc` |
 
-*Limitations:* One of the largest limitation of this stage is preserving which rows from the raw table are excluded. There are three rules that exclude an observation: invalid  HUD_ID, invalid yr_pis and no low-income units. The current build does not record which rows are "curated_ready". Future implementations could improve upon this process and record which and why rows are excluded.
+*Limitations:* The column "is_first appearance has improved over the build, however, it is not perfect. Future improvements could treat this flag column as a sign to manually review rows in this column. The example in above in Part 3 followed the grain rule and was correctly identified as possbily a resyndicate version. However, there are other rows where it may be more appropiate to include despite not being the first appearance. 
 
 *P3 - Next Steps:* The next step is to create a serving product that is built on the P2 tables. There are many fields that are interesting, `low_income_units` will likely be used as the main focus. An analysis can be conducted to answer how units have changed over time to meet demand and in response to critical events.
 
