@@ -90,7 +90,7 @@ FROM FILES (
   max_bad_records = 0
 );
 
---2.CREATE CURATED STAGING TABLE: TYPE CAST FIELDS
+-- 2.Create curated staging table
 
 CREATE OR REPLACE TABLE `seis-732-project-1.lihtc_2024_dataset.lihtc_curated_staging`
 AS
@@ -118,66 +118,117 @@ SELECT
   SAFE_CAST(yr_pis AS INT64) AS year_placed_in_service,
   SAFE_CAST(yr_alloc AS INT64) AS year_allocated,
 FROM
-  `seis-732-project-1.lihtc_2024_dataset.lihtc_raw_table`
-WHERE
-  hud_id IS NOT NULL;
+  `seis-732-project-1.lihtc_2024_dataset.lihtc_raw_table`;
 
-
-
---3.CREATE CURATED TABLE: FILTER FIELDS
-
+-- Create complete curated table ---
 CREATE OR REPLACE TABLE `seis-732-project-1.lihtc_2024_dataset.lihtc_curated_table`
 AS
+WITH normalized AS (
+  SELECT
+    *,
+    REGEXP_REPLACE(
+      REGEXP_REPLACE(UPPER(TRIM(city)), r'^ST\.?\s+', 'SAINT '),
+      r'^STPAUL$',
+      'SAINT PAUL'
+    ) AS norm_city,
+    UPPER(TRIM(project_name)) AS norm_project_name
+  FROM
+    `seis-732-project-1.lihtc_2024_dataset.lihtc_curated_staging`
+)
 SELECT
-  * EXCEPT(year_allocated),
-  -- Convert any out-of-range or sentinel year (e.g., 8888, 9999) to NULL
+  -- Project Identification & Location
+  hud_id,
+  project_name,
+  street_address,
+  norm_city AS city,
+  state_code,
+  zip_code,
+  latitude,
+  longitude,
+
+  -- Unit Counts & Bedroom Mix (summed across repeated project rows)
+  SUM(COALESCE(total_units, 0)) OVER (
+    PARTITION BY norm_project_name, norm_city, state_code, year_placed_in_service 
+  ) AS total_units,
+  SUM(COALESCE(low_income_units, 0)) OVER (
+    PARTITION BY norm_project_name, norm_city, state_code, year_placed_in_service 
+  ) AS low_income_units,
+  SUM(COALESCE(units_0br, 0)) OVER (
+    PARTITION BY norm_project_name, norm_city, state_code, year_placed_in_service 
+  ) AS units_0br,
+  SUM(COALESCE(units_1br, 0)) OVER (
+    PARTITION BY norm_project_name, norm_city, state_code, year_placed_in_service 
+  ) AS units_1br,
+  SUM(COALESCE(units_2br, 0)) OVER (
+    PARTITION BY norm_project_name, norm_city, state_code, year_placed_in_service 
+  ) AS units_2br,
+  SUM(COALESCE(units_3br, 0)) OVER (
+    PARTITION BY norm_project_name, norm_city, state_code, year_placed_in_service 
+  ) AS units_3br,
+  SUM(COALESCE(units_4br, 0)) OVER (
+    PARTITION BY norm_project_name, norm_city, state_code, year_placed_in_service 
+  ) AS units_4br,
+
+  -- Metro & Timeline
+  year_placed_in_service,
+  year_allocated,
+
+  -- Flag: TRUE if hud_id is present and unique, FALSE if NULL or repeated
   CASE
-    WHEN year_allocated BETWEEN 1986 AND 2026 THEN year_allocated
-    ELSE NULL
-  END AS year_allocated,
+    WHEN hud_id IS NOT NULL
+         AND TRIM(hud_id) != ''
+         AND COUNT(*) OVER (PARTITION BY UPPER(TRIM(hud_id))) = 1 THEN TRUE
+    ELSE FALSE
+  END AS flag_valid_hud_id,
+
+  -- Flag: TRUE if year_allocated is within valid LIHTC range (or NULL), FALSE if out of range
+  CASE
+    WHEN year_placed_in_service IS NULL
+         OR (year_placed_in_service BETWEEN 1986 AND 2026) THEN TRUE
+    ELSE FALSE
+  END AS flag_valid_year_placed_in_service,
+
+  -- Flag: TRUE if summed low_income_units does not exceed summed total_units
+  CASE
+    WHEN SUM(COALESCE(low_income_units, 0)) OVER (PARTITION BY norm_project_name, norm_city, state_code)
+         <= SUM(COALESCE(total_units, 0)) OVER (PARTITION BY norm_project_name, norm_city, state_code) THEN TRUE
+    ELSE FALSE
+  END AS flag_valid_li_units,
+
+  -- Distinguish Twin Cities from rest of cities
+  CASE
+    WHEN norm_city = 'MINNEAPOLIS'
+      OR REGEXP_CONTAINS(norm_city, r'^((WEST|EAST)\s+)?S(T\.?|AINT)\s*PAUL$')
+      THEN 'Twin Cities'
+    ELSE 'Outside Twin Cities'
+  END AS is_twin_cities,
 
   -- Sequential version number (1 = first appearance, 2 = second, etc.)
-  ROW_NUMBER()
-    OVER (
-      PARTITION BY UPPER(TRIM(project_name)), UPPER(TRIM(city)), state_code
-      ORDER BY year_placed_in_service ASC NULLS LAST, hud_id ASC
-    ) AS project_version,
+  ROW_NUMBER() OVER (
+    PARTITION BY norm_project_name, norm_city, state_code
+    ORDER BY year_placed_in_service ASC NULLS LAST, hud_id ASC
+  ) AS project_version,
 
   -- Total number of times this project name appears in the city & state
-  COUNT(*)
-    OVER (
-      PARTITION BY UPPER(TRIM(project_name)), UPPER(TRIM(city)), state_code
-    ) AS total_versions,
+  COUNT(*) OVER (
+    PARTITION BY norm_project_name, norm_city, state_code
+  ) AS total_versions,
 
   -- Boolean flags for easy filtering downstream
-  ROW_NUMBER()
-    OVER (
-      PARTITION BY UPPER(TRIM(project_name)), UPPER(TRIM(city)), state_code
-      ORDER BY year_placed_in_service ASC NULLS LAST, hud_id ASC
-    )
-    = 1 AS is_first_appearance,
-  ROW_NUMBER()
-    OVER (
-      PARTITION BY UPPER(TRIM(project_name)), UPPER(TRIM(city)), state_code
-      ORDER BY year_placed_in_service DESC NULLS LAST, hud_id DESC
-    )
-    = 1 AS is_latest_appearance
+  ROW_NUMBER() OVER (
+    PARTITION BY norm_project_name, norm_city, state_code
+    ORDER BY year_placed_in_service ASC NULLS LAST, hud_id ASC
+  ) = 1 AS is_first_appearance,
+
+  ROW_NUMBER() OVER (
+    PARTITION BY norm_project_name, norm_city, state_code
+    ORDER BY year_placed_in_service DESC NULLS LAST, hud_id DESC
+  ) = 1 AS is_latest_appearance
 FROM
-  `seis-732-project-1.lihtc_2024_dataset.lihtc_curated_staging`
-WHERE
-  -- 1. Valid Project ID & exclude leaked CSV header rows
-  hud_id IS NOT NULL
-  AND UPPER(TRIM(hud_id)) != 'HUD_ID'
+  normalized;
 
-  -- 2. Valid Placed-in-Service Year (drops NULLs and 8888/9999 sentinel codes)
-  AND year_placed_in_service BETWEEN 1987 AND 2026
-
-  -- 3. Valid Unit Counts (must have at least 1 unit; low-income units cannot exceed total)
-  AND total_units > 0
-  AND low_income_units >= 0
-  AND low_income_units <= total_units;
-
---4.CHECK CURATED TABLE ROW COUNTS
+  
+-- Querying Curated Table ---
 SELECT
   (SELECT COUNT(*) FROM `seis-732-project-1.lihtc_2024_dataset.lihtc_raw_table`)
     AS raw_rows,
@@ -188,71 +239,56 @@ SELECT
 FROM
   `seis-732-project-1.lihtc_2024_dataset.lihtc_curated_table`;
 
---5.CREATE FACT TABLE
+SELECT
+  hud_id,
+  project_name,
+  city,
+  state_code,
+  year_placed_in_service,
+  total_units,
+  project_version,
+  total_versions,
+  is_first_appearance,
+  is_latest_appearance
+FROM
+  `seis-732-project-1.lihtc_2024_dataset.lihtc_curated_table`
+WHERE
+  total_versions > 1
+ORDER BY
+  UPPER(TRIM(project_name)),
+  project_version
+LIMIT 25;
+
+-- 3.Creating fact table
+
 CREATE OR REPLACE TABLE `seis-732-project-1.lihtc_2024_dataset.fact_lihtc`
 AS
 SELECT *
 FROM
   `seis-732-project-1.lihtc_2024_dataset.lihtc_curated_table`
 WHERE
-  is_first_appearance = TRUE;
+  is_first_appearance = TRUE
+  AND state_code = 'MN'
+  AND flag_valid_li_units = TRUE
+  AND flag_valid_hud_id = TRUE
+  AND flag_valid_year_placed_in_service = TRUE;
 
---6.CHECK FACT TABLE GRAIN
 
-SELECT
-  hud_id,
-  COUNT(*) AS duplicate_count
-FROM
-  `seis-732-project-1.lihtc_2024_dataset.fact_lihtc`
-GROUP BY
-  hud_id
-HAVING
-  COUNT(*) > 1
-ORDER BY
-  duplicate_count DESC;
-
---7.CHECK AUDIENCE MEANING FIELD
+-- Row counts
 
 SELECT
-  year_allocated,
-  year_placed_in_service,
-  COUNT(*) AS row_count
+  COUNT(*) AS total_fact_rows,
+  COUNT(
+    DISTINCT
+      CONCAT(
+        UPPER(TRIM(project_name)), '|', UPPER(TRIM(city)), '|', state_code))
+    AS unique_city_state_projects,
+  COUNT(DISTINCT hud_id) AS unique_hud_ids
 FROM
-  `seis-732-project-1.lihtc_2024_dataset.fact_lihtc`
-WHERE
-  (year_allocated IS NOT NULL AND year_allocated NOT BETWEEN 1986 AND 2026)
-  OR (
-    year_placed_in_service IS NOT NULL
-    AND year_placed_in_service NOT BETWEEN 1986 AND 2026)
-GROUP BY
-  1, 2
-ORDER BY
-  row_count DESC;
+  `seis-732-project-1.lihtc_2024_dataset.fact_lihtc`;
 
-    -- VERIFY ROW COUNTS IN RAW 
+---- total row counts for each table
 
-SELECT
-  COUNT(*) AS total_raw_rows,
-  COUNTIF(hud_id IS NULL OR UPPER(TRIM(hud_id)) = 'HUD_ID') AS invalid_hud_id,
-  COUNTIF(
-    SAFE_CAST(yr_pis AS INT64) IS NULL
-    OR SAFE_CAST(yr_pis AS INT64) NOT BETWEEN 1987 AND 2026
-  ) AS invalid_or_unplaced_pis_year,
-  COUNTIF(
-    SAFE_CAST(yr_alloc AS INT64) IS NULL
-    OR SAFE_CAST(yr_alloc AS INT64) NOT BETWEEN 1987 AND 2026
-  ) AS invalid_yr_alloc,
-  COUNTIF(
-    SAFE_CAST(n_units AS INT64) IS NULL
-    OR SAFE_CAST(n_units AS INT64) <= 0
-    OR SAFE_CAST(li_units AS INT64) IS NULL
-    OR SAFE_CAST(li_units AS INT64) < 0
-    OR SAFE_CAST(li_units AS INT64) > SAFE_CAST(n_units AS INT64)
-  ) AS invalid_unit_counts
-FROM
-  `seis-732-project-1.lihtc_2024_dataset.lihtc_raw_table`;
-
---TOTAL ROW COUNTS
 SELECT 'lihtc_raw_table' AS table_name, COUNT(*) AS row_count
 FROM `seis-732-project-1.lihtc_2024_dataset.lihtc_raw_table`
 UNION ALL
@@ -265,7 +301,37 @@ UNION ALL
 SELECT 'fact_lihtc', COUNT(*)
 FROM `seis-732-project-1.lihtc_2024_dataset.fact_lihtc`;
 
---VERSIONING COUNTS (INVESTIGATING MAX)
+-- Counts of rows that were filtered out 
+
+SELECT COUNT(*)
+FROM `seis-732-project-1.lihtc_2024_dataset.lihtc_raw_table`
+WHERE proj_st = "MN";
+
+SELECT
+  COUNT(*) AS total_mn_curated_rows,
+  COUNTIF(is_first_appearance) AS mn_first_appearance,
+  COUNTIF(NOT flag_valid_hud_id) AS failed_hud_id,
+  COUNTIF(NOT flag_valid_year_placed_in_service) AS failed_year_placed_in_service,
+  COUNTIF(NOT flag_valid_li_units) AS failed_li_units,
+  COUNTIF(
+    is_first_appearance
+    AND flag_valid_hud_id
+    AND flag_valid_year_placed_in_service
+    AND flag_valid_li_units
+  ) AS final_fact_rows
+FROM `seis-732-project-1.lihtc_2024_dataset.lihtc_curated_table`
+WHERE state_code = 'MN';
+
+-- distinct vs versions of projects
+SELECT *
+FROM `seis-732-project-1.lihtc_2024_dataset.lihtc_curated_table`
+WHERE NOT is_first_appearance
+  -- Optional: filter to Minnesota only
+  -- AND state_code = 'MN'
+ORDER BY
+  UPPER(TRIM(project_name)),
+  city,
+  project_version ASC;
 
 SELECT
   COUNT(*) AS total_curated_rows,
@@ -282,11 +348,7 @@ SELECT
 FROM
   `seis-732-project-1.lihtc_2024_dataset.lihtc_curated_table`;
 
-SELECT
-  MAX(total_versions) AS max_versions
-FROM
-  `seis-732-project-1.lihtc_2024_dataset.lihtc_curated_table`;
-
+-- max versions -- In this example, we find a project that has 37 versions, 
 SELECT
   hud_id,
   project_name,
@@ -310,3 +372,40 @@ WHERE
   )
 ORDER BY
   project_version ASC;
+
+-- Viewing the project in raw layer; each row has one unit
+
+SELECT project, proj_st, proj_cty, yr_pis, n_units, li_units
+FROM `seis-732-project-1.lihtc_2024_dataset.lihtc_raw_table`
+WHERE project = "MORGAN'S MILL SUBDIVISION"
+ORDER BY yr_pis;
+
+-- Summing the total counts of low-income units, we find the true totals for the projects by the year
+
+SELECT project, proj_st, proj_cty, yr_pis, SUM(SAFE_CAST(n_units AS INT64)), SUM(SAFE_CAST(li_units AS INT64)) 
+FROM `seis-732-project-1.lihtc_2024_dataset.lihtc_raw_table`
+WHERE project = "MORGAN'S MILL SUBDIVISION"
+GROUP BY project, proj_st, proj_cty, yr_pis
+ORDER BY yr_pis;
+
+-- acceptance checks 
+
+SELECT *
+FROM `seis-732-project-1.lihtc_2024_dataset.lihtc_curated_table`
+WHERE flag_valid_year_placed_in_service IS FALSE
+  AND state_code = "MN";
+
+SELECT *
+FROM `seis-732-project-1.lihtc_2024_dataset.lihtc_curated_table`
+WHERE is_first_appearance IS FALSE
+  AND state_code = "MN";
+
+SELECT *
+FROM `seis-732-project-1.lihtc_2024_dataset.lihtc_raw_table`
+WHERE project = "VISTA VIEW TOWNHOMES";
+
+SELECT *
+FROM `seis-732-project-1.lihtc_2024_dataset.lihtc_curated_table`
+WHERE flag_valid_li_units IS FALSE
+  AND state_code = "MN";
+

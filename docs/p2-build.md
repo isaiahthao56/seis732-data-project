@@ -25,49 +25,59 @@ Total number of rows in raw: `55,345` and `90` columns.
 
 **2. Build Curated at the intended grain**
 
-The first step in transforming the raw into curated table is type casting the necessary fields. Two examples are: `n_units` as `total_units` (INT64) and `yr_pis` to `year_placed_in_service` (INT64). The second step is to filter for valid and reasonable values. Key columns include `years_placed_in_service`, `state_code` and number of units. The curated table will only include years from 1987 to 2026. This excludes placeholder values such as 0 or 9999. Projects with less than 1 low-income unit will also be excluded. The final step in the curated is to implement history thorugh versioning. The field `is_first_appearance` and `project_version` will be added to the table to identify if distinct `HUD_IDs` actually represent repeated `project_names`. The SQL uses `PARTITION` to group rows with the same project name, state and city then gives them a rank based on `year_placed_in_service`. 
+The first step in transforming the raw into curated table is type casting the necessary fields. Two examples are: `n_units` as `total_units` (INT64) and `yr_pis` to `year_placed_in_service` (INT64). This step creates an intermediate table `curated_staging`.The second step in this build is to identify invalid values using flag columns. The flag columns will mark which rows fail which validity rule. There are three data quality rules for the serving table:
 
-The current proposed fact table only contains rows of the first appearance of a project. In the table below, the number of rows slightly decreases in each stage.
+1. `flag_ valid_hud_id`: Not Null or repeated
+2. `flag_valid_year_placed_in_service`: Date must be in range from 1986 to 2026. (This also excludes placeholder values such as 9999)
+3. `flag_valid_li_units`: The number of low-income units must be less than or equal to total number of units.
+
+In addition to these rules, versioning will be added to identify if a row is actually a new project. In the data, there are rows with distinct HUD_IDs that represent a resyndication of a project. Resyndication is a renewal of the tax credit for an existing project. These projects do not represent an increase in new physical low-income units and thus will not be included to match the grain.The field `is_first_appearance` and `project_version` will be added to the table to identify if distinct `HUD_IDs` actually represent repeated `project_names`. The SQL uses `PARTITION` to group rows with the same `project name`, `state`, `city` and `year_placed_in_service` then gives them a rank based on `year_placed_in_service`. 
+
+Another occurence that misrepresents unique rows is that one project can be broken up into multiple rows as sub-projects. To match the grain of this build, we will use the sum of the quantatative columns of sub-projects. For example: the project named "MORGAN'S MILL SUBDIVISION" matches to 37 different rows with matching state and city. Each row only contains one low-income unit for a given year. We can infer that if these sub-projects occur in the same year, they are part of the same project. These rows occur over year 1989 and 1990. We can then SUM the units by year to find the total value for a project on a given year. In 1989, the total number of units is 20 and in 1990, the total is 17. The value of 20 units from 1989 is then used as the `first_appearance` unit value in the curated table.
+
+[SQL](../sql/02_ingest.sql#L376)
+
+The table below shows row counts throughout the build. Notice that the first three tables preserve row counts. In the curated table, rows are flagged to match the grain. Then in the fact table, flagged rows are filtered out and the state is narrowed down to Minnesota. 
 
 | Table Name | Row Count |
 | :--- | ---: |
 | `lihtc_raw_table` | 55,345 |
-| `lihtc_curated_table` | 51,168 |
-| `fact_lihtc` | 49,877 |
+| `lihtc_curated_staging` | 55,345 |
+|`lihtc_curated_table` | 55,345 |
+| `fact_lihtc` | 1140 |
 
-The table below details rows with multiple versions. There are 1,291 rows that are subsequent versions (1,2, ect). There are a total of 504 distinct projects that have multiple versions. 
+The final curated table grain: One row represents the first appearance of a low-income project in Minnesota. The current curated table matches the grain because it only includes the first appearance of projects. In addition, it has been filtered to include rows that match the data time frame and have low-income units. 
 
-| Metric | Count |
-| :--- | ---: |
-| Total Curated Rows | 51,168 |
-| Distinct HUD IDs | 51,168 |
-| First Appearance Rows (`project_version = 1`) | 49,877 |
-| Subsequent Version Rows (`project_version > 1`) | 1,291 |
-| Projects with Multiple Versions | 504 |
+Planned Measure trace from P1: In P1, we discussed the need for versioning to identify repeated projects with distinct HUD_IDs. We addressed this issue with versioning in the field `project_version`. This effectively grouped together projects with the same name, state, city and year into one project.
 
-The final curated table grain: One row represents the first appearance of a low-income project. The current curated table matches the grain because it only includes the first appearance of projects. In addition, it has been filtered to include rows that match the data time frame and have low-income units. 
 
-Planned Measure trace from P1: In P1, we discussed the need for versioning to identify repeated projects with distinct HUD_IDs. We addressed this issue with versioning in the field `project_version`. This effectively grouped together projects with the same name, state and city into one project. One check that was used was analyzing the project with the most versions. The max number of versions was 37. This number should be alarming because the data spans 39 years thus it is unlikely a project was provided a tax credit 37 seperate times. The project name is "MORGAN'S MILL SUBDIVISION" and has 37 distinct HUD_IDs within the same year with slightly different street addresses: `3002 MORGANS MILL CT`, `3004 MORGANS MILL CT` ect. In context, it is likely that this single project development was made up of 37 subdivisions. This behavior matches the intended grain rules because the table treats the 37 rows as a single project despite occuring in the same year.
 
 **3. Run and interpret two acceptance checks**
 
+| MN Curated Count | First Appearance | Failed HUD ID | Failed Year | Failed Low-income units | Final Fact Count |
+|---|---|---|---|---|---|
+| 1,144 | 1,142 | 0 | 1 | 2 | 1,139 |
 
-| Risk and affected result | Check code | Expected result and why | Observed result | Interpretation or action |
-| :--- | :--- | :--- | :--- | :--- |
-| **Grain & Version Grouping:** Duplicated `hud_id` values or distinct properties unintentionally grouped into versions of a single project in `fact_lihtc` | [6. CHECK FACT TABLE GRAIN](../sql/02_ingest.sql) | Each normalized `(project_name, city, state_code)` partition uniquely represents one distinct project with a single `hud_id`, preventing unintended fan-out or cross-city collisions | **0 rows** returned with duplicate `hud_id` values or colliding `(project_name, city, state_code)` partitions | The normalized combination of `project_name`, `city`, and `state_code` reliably defines the curated project grain without duplicate keys or cross-state collisions |
-| **Sentinel Years & Audience Meaning:** Out-of-range or sentinel years (`8888`, `9999`) in `year_placed_in_service` and `year_allocated` create invalid years that cannot be aggregated | [7. CHECK AUDIENCE MEANING FIELD](../sql/02_ingest.sql) | Unplaced/invalid `yr_pis` records outside `1987–2026` are excluded, while out-of-range `yr_alloc` values (e.g., `9999`) are converted to `NULL` so valid housing units are preserved | **2,766 rows** with out of range `yr_pis` were excluded; **2,709** out-of-range `yr_alloc` values were transformed to `NULL`  | `fact_lihtc` reflects only valid placed-in-service properties (`1987–2026`), and `NULL` `year_allocated` values preserve physical unit counts without skewing aggregations or joins |
+
+
+Failed Year: The single project that failed this rule has the value `9999` in `year_placed_in_service`. This shows that the check sucessfully filtered out placeholder years. 
+
+Not First Appearance: There are a total of 2 rows that are not the `first appearance` of a project. One of them is named "VISTA VIEW TOWNHOMES", it has 2 total versions- 2 rows in the raw table (MNA19990110 and MNA20160010). The first appearance occurs in 1999 while the second occurs in 2016. Both of the rows have the same values; 32 total units and 31 low-income units. The gap between the years is 16 which is close to the typical 15-year tax credit period. The later occurence is likely a resyndication of the original project. 
+
+Failed Low-Income: There are two rows that are excluded for this flag. These two rows have total unit counts greater than the low-income counts. This gives reason to believe that these rows are untrust worthy and inaccurate. One of the projects is "OAK MANOR TOWNHOMES" it has 29 total units and 31 low-income units. In addition the row values are inconsistent; it has 30 2-bedroom units and 10 4-bedroom units. 
+
 
 **4. Make the run reproducible and record the next step**
 
-| SQL Code Stage: [SQL LINK](../sql/02_ingest.sql) | Description | Required tables/files |
+| SQL Code Stage: | Description | Required tables/files |
 | :--- | :--- | :--- |
-| 1. IMPORT DATA | Load csv file into BigQuery using string schema | `'gs://seis-732-lihtc-project-bucket/LIHTCPUB.csv'` |
-| 2. CREATE CURATED STAGING TABLE: TYPE CAST FIELDS | Create intermediate table to type cast important fields | `lihtc_raw_table` |
-| 3. CREATE CURATED TABLE: FILTER FIELDS | Filter fields to business needs in addition to preserving history| `lihtc_curated_staging` |
-| 4. CHECK CURATED TABLE ROW COUNTS | Observe row counts | `lihtc_curated_table` |
-| 5. CREATE FACT TABLE | Match table to business grain in fact-dim model | `lihtc_curated_table` |
-| 6. CHECK FACT TABLE GRAIN | Ensure no duplicates and uniqueness of rows | `fact_lihtc` |
-| 7. CHECK AUDIENCE MEANING FIELD | Check that fields match the audience needs (valid values for aggregation) | `fact_lihtc` |
+| 1. [IMPORT DATA](../sql/02_ingest.sql#L1) | Load csv file into BigQuery using string schema | `'gs://seis-732-lihtc-project-bucket/LIHTCPUB.csv'` |
+| 2. [CREATE CURATED STAGING TABLE](../sql/02_ingest.sql#L93) | Create intermediate table to type cast important fields | `lihtc_raw_table` |
+| 3. [CREATE CURATED TABLE](../sql/02_ingest.sql#L123) | Create flags to mark valid and business reasonable values in addition to preserving history| `lihtc_curated_staging` |
+| 4. [CREATE FACT TABLE](../sql/02_ingest.sql#L162) | Match table to business grain in fact-dim model | `lihtc_curated_table` |
+| 5. [CHECK TABLE ROW COUNTS](../sql/02_ingest.sql#L290) | Observe row counts | `raw, curated, fact` |
+| 6. [CHECK FACT TABLE GRAIN](../sql/02_ingest.sql#L304)| Ensure no duplicates and uniqueness of rows | `fact_lihtc` |
+| 7. [CHECK AUDIENCE MEANING FIELD](../sql/02_ingest.sql#L391) | Check that fields match the audience needs (valid values for aggregation) | `fact_lihtc` |
 
 *Limitations:* One of the largest limitation of this stage is preserving which rows from the raw table are excluded. There are three rules that exclude an observation: invalid  HUD_ID, invalid yr_pis and no low-income units. The current build does not record which rows are "curated_ready". Future implementations could improve upon this process and record which and why rows are excluded.
 
