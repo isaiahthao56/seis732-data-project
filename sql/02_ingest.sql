@@ -117,6 +117,10 @@ SELECT
   -- Key Dates & Timeline
   SAFE_CAST(yr_pis AS INT64) AS year_placed_in_service,
   SAFE_CAST(yr_alloc AS INT64) AS year_allocated,
+  
+  -- Allocation amount
+  SAFE_CAST(allocamt AS INT64) AS allocation_amount,
+
 FROM
   `seis-732-project-1.lihtc_2024_dataset.lihtc_raw_table`;
 
@@ -168,6 +172,9 @@ SELECT
   SUM(COALESCE(units_4br, 0)) OVER (
     PARTITION BY norm_project_name, norm_city, state_code, year_placed_in_service 
   ) AS units_4br,
+      SUM(allocation_amount) OVER (
+  PARTITION BY norm_project_name, norm_city, state_code, year_placed_in_service
+  ) AS allocation_amount,
 
   -- Metro & Timeline
   year_placed_in_service,
@@ -249,7 +256,8 @@ SELECT
   project_version,
   total_versions,
   is_first_appearance,
-  is_latest_appearance
+  is_latest_appearance,
+  allocation_amount
 FROM
   `seis-732-project-1.lihtc_2024_dataset.lihtc_curated_table`
 WHERE
