@@ -18,7 +18,7 @@ The dataset is sourced from the US Department of Housing of Urban Development. T
 
 **[3. Curate Serving](docs/p3-serving.md)** With our cleaned data, we begin creating a final serving table in addition to running data quality checks. 
 
-**[4. Data Product](docs/p4-data_product)** Finally, we create a Dashboard and visualizations to communicate our findings. 
+**[4. Data Product](docs/p4-data_product.md)** Finally, we create a Dashboard and visualizations to communicate our findings. 
 
 **Conclusion:** In conclusion this project identified patterns and trends such as:
 1.	key cities such as Roseville have experienced significant growth post-covid
