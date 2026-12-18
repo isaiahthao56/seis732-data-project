@@ -15,3 +15,5 @@ recieves a slightly higher allocation amount at all project sizes than other cit
 **Description:** The purpose of this dashboard is to provide informative low-income unit characteristics about a city during a time frame. The dashboard 
 provides a drop down to select a city of interest then calculates KPIs such as number of units and proportion of family units over time. The dashboard also 
 includes a detailed table to list actual projects in the city. This information can be useful for people currently looking for affordable housing units.
+
+[Data Studio Dashboard Link](https://datastudio.google.com/reporting/2e05942d-018c-496e-97f8-8f4b3a887d77)
